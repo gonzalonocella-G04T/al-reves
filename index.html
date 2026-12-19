@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Al revés</title>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffd23f,#1d1442);--card:light-dark(#fff,#2b2160);--ink:light-dark(#1d1442,#fff5d6);--a:#ff3d7f;--b:#3a86ff;--ok:#06a77d;--mute:light-dark(#5c5480,#b9b0e0)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 "Baloo 2",system-ui,sans-serif;overflow-x:clip;min-height:100vh}
+button,input{font:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{text-align:center;padding:22px 16px 6px}
+h1{font-size:clamp(40px,11vw,60px);line-height:1;margin:0;font-weight:800;letter-spacing:-1px}
+h1 span{display:inline-block;transform:scaleX(-1);color:var(--a)}
+.sub{margin:4px 0 0;color:var(--mute)}
+.score{display:flex;gap:10px;justify-content:center;margin:14px 16px 0;flex-wrap:wrap}
+.score div{background:var(--card);border-radius:16px;padding:6px 14px;display:flex;gap:8px;align-items:center;box-shadow:0 3px 0 rgba(0,0,0,.15)}
+.score input{width:7.5em;border:0;background:transparent;color:inherit;font-weight:700;font-size:16px;padding:0}
+.score b{font-size:22px}
+.dot{width:12px;height:12px;border-radius:50%}
+main{max-width:560px;margin:0 auto;padding:16px}
+.card{background:var(--card);border-radius:26px;padding:22px 20px;box-shadow:0 6px 0 rgba(0,0,0,.18)}
+.step{font-weight:700;color:var(--mute);font-size:15px}
+h2{font-size:clamp(26px,7vw,34px);line-height:1.1;margin:4px 0 10px}
+.who{color:var(--c)}
+p{margin:8px 0}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:58px;border:0;border-radius:18px;background:var(--c,var(--a));color:#fff;font-weight:800;font-size:20px;margin-top:12px;cursor:pointer;box-shadow:0 4px 0 rgba(0,0,0,.25)}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 rgba(0,0,0,.25)}
+.btn.ghost{background:transparent;color:var(--ink);border:3px solid currentColor;box-shadow:none}
+.btn:focus-visible,.score input:focus-visible,.txt:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.rec{animation:pulse 1s infinite}
+@keyframes pulse{50%{filter:brightness(1.25);transform:scale(1.02)}}
+.txt{width:100%;font-size:18px;padding:12px 14px;border-radius:14px;border:3px solid var(--mute);background:transparent;color:inherit;margin-top:8px}
+.wave{height:70px;display:flex;align-items:center;gap:3px;margin:14px 0 4px}
+.wave i{flex:1;background:var(--c,var(--a));border-radius:3px;opacity:.85}
+.note{font-size:14px;color:var(--mute)}
+.big{font-size:28px;font-weight:800;text-align:center;margin:12px 0;padding:12px;border-radius:16px;background:color-mix(in srgb,var(--c) 15%,transparent)}
+.row{display:flex;gap:10px}.row .btn{flex:1}
+.help{margin-top:18px;font-size:15px;color:var(--mute)}
+.help summary{cursor:pointer;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <h1>Al <span>revés</span></h1>
+  <p class="sub">Grabá, invertí, imitá… y adiviná.</p>
+  <div class="score">
+    <div><i class="dot" style="background:var(--a)"></i><input id="n0" value="Jugador 1" aria-label="Nombre jugador 1"><b id="s0">0</b></div>
+    <div><i class="dot" style="background:var(--b)"></i><input id="n1" value="Jugador 2" aria-label="Nombre jugador 2"><b id="s1">0</b></div>
+  </div>
+</header>
+<main>
+  <div class="card" id="card"><p>Cargando…</p></div>
+  <details class="help">
+    <summary>¿Cómo se juega?</summary>
+    <p>1. Quien graba dice una palabra o frase (y opcionalmente la escribe en secreto).</p>
+    <p>2. El otro jugador escucha esa grabación <b>al revés</b> e intenta imitar el sonido exacto.</p>
+    <p>3. Se invierte la imitación: si salió bien, ¡se escucha algo parecido a la frase original! Hay que adivinarla.</p>
+    <p>Acierto = 1 punto para quien adivina. Después se cambian los roles.</p>
+    <p>La primera vez el navegador pide permiso para usar el micrófono: tocá Permitir. Tocá Grabar para empezar y otra vez para parar.</p>
+  </details>
+</main>
+<input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus" hidden>
+<script>
+{
+const $=i=>document.getElementById(i);
+const S={turn:0,score:[0,0],phrase:'',step:'start'};
+let ctx,orig=null,imit=null,recCb=null,mr=null,src=null;
+const names=()=>[ $('n0').value||'Jugador 1',$('n1').value||'Jugador 2'];
+const col=p=>p?'var(--b)':'var(--a)';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function ac(){ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();if(ctx.state==='suspended')ctx.resume();return ctx}
+async function toBuf(blob){const ab=await blob.arrayBuffer();return await new Promise((ok,ko)=>ac().decodeAudioData(ab,ok,ko))}
+function rev(buf){const c=ac(),r=c.createBuffer(buf.numberOfChannels,buf.length,buf.sampleRate);for(let ch=0;ch<buf.numberOfChannels;ch++){r.getChannelData(ch).set(buf.getChannelData(ch));r.getChannelData(ch).reverse()}return r}
+function play(buf){try{src&&src.stop()}catch(e){}const c=ac();src=c.createBufferSource();src.buffer=buf;src.connect(c.destination);src.start()}
+function wave(buf,n=40){const d=buf.getChannelData(0),k=Math.floor(d.length/n)||1,out=[];for(let i=0;i<n;i++){let m=0;for(let j=i*k;j<(i+1)*k&&j<d.length;j++)m=Math.max(m,Math.abs(d[j]));out.push(m)}const mx=Math.max(...out)||1;return '<div class="wave">'+out.map(v=>`<i style="height:${8+92*v/mx}%"></i>`).join('')+'</div>'}
+async function startRec(btn,cb){
+  recCb=cb;ac();
+  if(mr&&mr.state==='recording'){mr.stop();return}
+  let stream=null;
+  try{if(navigator.mediaDevices?.getUserMedia)stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){stream=null}
+  if(!stream){$('file').value='';$('file').click();return}
+  const chunks=[];mr=new MediaRecorder(stream);
+  mr.ondataavailable=e=>chunks.push(e.data);
+  mr.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());btn.classList.remove('rec');got(new Blob(chunks,{type:mr.mimeType}))};
+  mr.start();btn.classList.add('rec');btn.textContent='⏹ Parar grabación';
+}
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)got(f)});
+async function got(blob){try{const b=await toBuf(blob);recCb&&recCb(b)}catch(e){alertBox('No se pudo leer el audio. Probá grabar de nuevo.')}}
+function alertBox(m){const p=document.createElement('p');p.className='note';p.style.color='var(--a)';p.textContent=m;$('card').appendChild(p)}
+function render(){
+  const N=names(),A=S.turn,B=1-A,c=$('card');
+  $('s0').textContent=S.score[0];$('s1').textContent=S.score[1];
+  const h={
+  start:()=>`<div style="--c:${col(A)}"><div class="step">Paso 1 de 4</div>
+    <h2>Graba <span class="who">${esc(N[A])}</span></h2>
+    <p>Que <b>${esc(N[B])}</b> no mire. Escribí la frase si querés (queda oculta) y grabala clarito.</p>
+    <input class="txt" id="ph" type="password" placeholder="Frase secreta (opcional)" autocomplete="off" aria-label="Frase secreta">
+    <button class="btn" id="rec">🎙 Grabar frase</button></div>`,
+  heard:()=>`<div style="--c:${col(A)}"><div class="step">Paso 1 de 4</div>
+    <h2>¡Grabado!</h2>${wave(orig)}
+    <div class="row"><button class="btn ghost" id="po">▶ Normal</button><button class="btn ghost" id="pr">◀ Al revés</button></div>
+    <button class="btn" id="next">Pasar a ${esc(N[B])} →</button>
+    <button class="btn ghost" id="redo">Grabar de nuevo</button></div>`,
+  listen:()=>`<div style="--c:${col(B)}"><div class="step">Paso 2 de 4</div>
+    <h2><span class="who">${esc(N[B])}</span>, escuchá</h2>
+    <p>Esto es la frase al revés. Escuchala las veces que quieras y aprendete el sonido.</p>${wave(rev(orig))}
+    <button class="btn" id="pr">◀ Escuchar al revés</button>
+    <button class="btn ghost" id="next">Ya lo tengo, a imitar →</button></div>`,
+  imitate:()=>`<div style="--c:${col(B)}"><div class="step">Paso 3 de 4</div>
+    <h2>Imitá el sonido</h2><p>Reproducí lo que escuchaste, tal cual, aunque no tenga sentido.</p>
+    <button class="btn ghost" id="pr">◀ Repasar al revés</button>
+    <button class="btn" id="rec">🎙 Grabar imitación</button></div>`,
+  guess:()=>`<div style="--c:${col(B)}"><div class="step">Paso 4 de 4</div>
+    <h2>¿Qué frase era?</h2><p>Tu imitación, dada vuelta:</p>${wave(imit)}
+    <button class="btn" id="pi">▶ Escuchar mi imitación al revés</button>
+    <button class="btn ghost" id="redo">Imitar de nuevo</button>
+    <button class="btn ghost" id="next">Ya sé, revelar →</button></div>`,
+  reveal:()=>`<div style="--c:${col(A)}"><h2>La frase era…</h2>
+    ${S.phrase?`<div class="big">“${esc(S.phrase)}”</div>`:'<p class="note">No se escribió la frase: escuchá el original.</p>'}
+    <div class="row"><button class="btn ghost" id="po">▶ Original</button><button class="btn ghost" id="pi">▶ Imitación</button></div>
+    <p style="margin-top:16px"><b>¿Adivinó ${esc(N[B])}?</b></p>
+    <div class="row"><button class="btn" style="--c:var(--ok)" id="yes">✔ Sí, punto</button><button class="btn" style="--c:#888" id="no">✘ No</button></div></div>`
+  }[S.step]();
+  c.innerHTML=h;
+  const on=(id,f)=>{const e=$(id);e&&e.addEventListener('click',f)};
+  on('po',()=>play(orig));on('pr',()=>play(rev(orig)));on('pi',()=>play(rev(imit)));
+  if(S.step==='start')on('rec',e=>{S.phrase=$('ph').value.trim();startRec(e.currentTarget,b=>{orig=b;S.step='heard';render()})});
+  if(S.step==='heard'){on('next',()=>{S.step='listen';render()});on('redo',()=>{S.step='start';render()})}
+  if(S.step==='listen')on('next',()=>{S.step='imitate';render()});
+  if(S.step==='imitate')on('rec',e=>startRec(e.currentTarget,b=>{imit=b;S.step='guess';render()}));
+  if(S.step==='guess'){on('next',()=>{S.step='reveal';render()});on('redo',()=>{S.step='imitate';render()})}
+  const end=p=>{if(p)S.score[B]++;S.turn=B;S.phrase='';orig=imit=null;S.step='start';render()};
+  on('yes',()=>end(1));on('no',()=>end(0));
+}
+['n0','n1'].forEach(i=>$(i).addEventListener('change',()=>{if(S.step!=='start')render()}));
+render();
+}
+</script>
+</body>
+</html>
