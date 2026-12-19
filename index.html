@@ -59,7 +59,7 @@ p{margin:8px 0}
     <p>2. El otro jugador escucha esa grabación <b>al revés</b> e intenta imitar el sonido exacto.</p>
     <p>3. Se invierte la imitación: si salió bien, ¡se escucha algo parecido a la frase original! Hay que adivinarla.</p>
     <p>Acierto = 1 punto para quien adivina. Después se cambian los roles.</p>
-    <p>La primera vez el navegador pide permiso para usar el micrófono: tocá Permitir. Tocá Grabar para empezar y otra vez para parar.</p>
+    <p>La primera vez el navegador pide permiso para usar el micrófono: tocá Permitir. Tocá Grabar para empezar y otra vez para parar. Si se escucha bajo, revisá que el celular no esté en silencio.</p>
   </details>
 </main>
 <input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.opus" hidden>
@@ -67,28 +67,49 @@ p{margin:8px 0}
 {
 const $=i=>document.getElementById(i);
 const S={turn:0,score:[0,0],phrase:'',step:'start'};
-let ctx,orig=null,imit=null,recCb=null,mr=null,src=null;
+let orig=null,origR=null,imit=null,imitR=null,recCb=null,mr=null;
+const AC=window.AudioContext||window.webkitAudioContext;
+const player=new Audio();player.preload='auto';
 const names=()=>[ $('n0').value||'Jugador 1',$('n1').value||'Jugador 2'];
 const col=p=>p?'var(--b)':'var(--a)';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-function ac(){ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();if(ctx.state==='suspended')ctx.resume();return ctx}
-async function toBuf(blob){const ab=await blob.arrayBuffer();return await new Promise((ok,ko)=>ac().decodeAudioData(ab,ok,ko))}
-function rev(buf){const c=ac(),r=c.createBuffer(buf.numberOfChannels,buf.length,buf.sampleRate);for(let ch=0;ch<buf.numberOfChannels;ch++){r.getChannelData(ch).set(buf.getChannelData(ch));r.getChannelData(ch).reverse()}return r}
-function play(buf){try{src&&src.stop()}catch(e){}const c=ac();src=c.createBufferSource();src.buffer=buf;src.connect(c.destination);src.start()}
-function wave(buf,n=40){const d=buf.getChannelData(0),k=Math.floor(d.length/n)||1,out=[];for(let i=0;i<n;i++){let m=0;for(let j=i*k;j<(i+1)*k&&j<d.length;j++)m=Math.max(m,Math.abs(d[j]));out.push(m)}const mx=Math.max(...out)||1;return '<div class="wave">'+out.map(v=>`<i style="height:${8+92*v/mx}%"></i>`).join('')+'</div>'}
+const session=t=>{try{if(navigator.audioSession)navigator.audioSession.type=t}catch(e){}};
+async function decode(blob){const ab=await blob.arrayBuffer(),c=new AC();try{return await new Promise((ok,ko)=>c.decodeAudioData(ab,ok,ko))}finally{try{c.close()}catch(e){}}}
+function prep(buf){
+  const n=buf.numberOfChannels,L=buf.length,sr=buf.sampleRate,d=new Float32Array(L);
+  for(let c=0;c<n;c++){const x=buf.getChannelData(c);for(let i=0;i<L;i++)d[i]+=x[i]/n}
+  let pk=0;for(let i=0;i<L;i++){const v=Math.abs(d[i]);if(v>pk)pk=v}
+  if(!pk)return{d,sr};
+  const th=pk*0.06,pad=Math.floor(sr*0.12);let a=0,b=L-1;
+  while(a<L&&Math.abs(d[a])<th)a++;while(b>a&&Math.abs(d[b])<th)b--;
+  a=Math.max(0,a-pad);b=Math.min(L,b+pad);
+  const o=d.slice(a,b),g=0.95/pk;for(let i=0;i<o.length;i++)o[i]*=g;
+  return{d:o,sr};
+}
+const revd=s=>({d:s.d.slice().reverse(),sr:s.sr});
+function wav(s){
+  const n=s.d.length,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,s.sr,true);v.setUint32(28,s.sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){const x=Math.max(-1,Math.min(1,s.d[i]));v.setInt16(44+i*2,x*32767,true)}
+  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
+}
+function play(s){if(!s)return;session('playback');if(!s.u)s.u=wav(s);player.pause();player.src=s.u;player.volume=1;player.currentTime=0;player.play().catch(()=>{})}
+function wave(s,n=40){const d=s.d,k=Math.floor(d.length/n)||1,out=[];for(let i=0;i<n;i++){let m=0;for(let j=i*k;j<(i+1)*k&&j<d.length;j++)m=Math.max(m,Math.abs(d[j]));out.push(m)}const mx=Math.max(...out)||1;return '<div class="wave">'+out.map(v=>`<i style="height:${8+92*v/mx}%"></i>`).join('')+'</div>'}
 async function startRec(btn,cb){
-  recCb=cb;ac();
+  recCb=cb;player.pause();
   if(mr&&mr.state==='recording'){mr.stop();return}
+  session('play-and-record');
   let stream=null;
-  try{if(navigator.mediaDevices?.getUserMedia)stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){stream=null}
+  try{if(navigator.mediaDevices?.getUserMedia)stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}})}catch(e){stream=null}
   if(!stream){$('file').value='';$('file').click();return}
   const chunks=[];mr=new MediaRecorder(stream);
   mr.ondataavailable=e=>chunks.push(e.data);
-  mr.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());btn.classList.remove('rec');got(new Blob(chunks,{type:mr.mimeType}))};
+  mr.onstop=()=>{stream.getTracks().forEach(t=>t.stop());session('playback');btn.classList.remove('rec');got(new Blob(chunks,{type:mr.mimeType}))};
   mr.start();btn.classList.add('rec');btn.textContent='⏹ Parar grabación';
 }
 $('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)got(f)});
-async function got(blob){try{const b=await toBuf(blob);recCb&&recCb(b)}catch(e){alertBox('No se pudo leer el audio. Probá grabar de nuevo.')}}
+async function got(blob){try{const s=prep(await decode(blob));recCb&&recCb(s)}catch(e){alertBox('No se pudo leer el audio. Probá grabar de nuevo.')}}
 function alertBox(m){const p=document.createElement('p');p.className='note';p.style.color='var(--a)';p.textContent=m;$('card').appendChild(p)}
 function render(){
   const N=names(),A=S.turn,B=1-A,c=$('card');
@@ -106,7 +127,7 @@ function render(){
     <button class="btn ghost" id="redo">Grabar de nuevo</button></div>`,
   listen:()=>`<div style="--c:${col(B)}"><div class="step">Paso 2 de 4</div>
     <h2><span class="who">${esc(N[B])}</span>, escuchá</h2>
-    <p>Esto es la frase al revés. Escuchala las veces que quieras y aprendete el sonido.</p>${wave(rev(orig))}
+    <p>Esto es la frase al revés. Escuchala las veces que quieras y aprendete el sonido.</p>${wave(origR)}
     <button class="btn" id="pr">◀ Escuchar al revés</button>
     <button class="btn ghost" id="next">Ya lo tengo, a imitar →</button></div>`,
   imitate:()=>`<div style="--c:${col(B)}"><div class="step">Paso 3 de 4</div>
@@ -114,7 +135,7 @@ function render(){
     <button class="btn ghost" id="pr">◀ Repasar al revés</button>
     <button class="btn" id="rec">🎙 Grabar imitación</button></div>`,
   guess:()=>`<div style="--c:${col(B)}"><div class="step">Paso 4 de 4</div>
-    <h2>¿Qué frase era?</h2><p>Tu imitación, dada vuelta:</p>${wave(imit)}
+    <h2>¿Qué frase era?</h2><p>Tu imitación, dada vuelta:</p>${wave(imitR)}
     <button class="btn" id="pi">▶ Escuchar mi imitación al revés</button>
     <button class="btn ghost" id="redo">Imitar de nuevo</button>
     <button class="btn ghost" id="next">Ya sé, revelar →</button></div>`,
@@ -126,13 +147,13 @@ function render(){
   }[S.step]();
   c.innerHTML=h;
   const on=(id,f)=>{const e=$(id);e&&e.addEventListener('click',f)};
-  on('po',()=>play(orig));on('pr',()=>play(rev(orig)));on('pi',()=>play(rev(imit)));
-  if(S.step==='start')on('rec',e=>{S.phrase=$('ph').value.trim();startRec(e.currentTarget,b=>{orig=b;S.step='heard';render()})});
+  on('po',()=>play(orig));on('pr',()=>play(origR));on('pi',()=>play(imitR));
+  if(S.step==='start')on('rec',e=>{S.phrase=$('ph').value.trim();startRec(e.currentTarget,s=>{orig=s;origR=revd(s);S.step='heard';render()})});
   if(S.step==='heard'){on('next',()=>{S.step='listen';render()});on('redo',()=>{S.step='start';render()})}
   if(S.step==='listen')on('next',()=>{S.step='imitate';render()});
-  if(S.step==='imitate')on('rec',e=>startRec(e.currentTarget,b=>{imit=b;S.step='guess';render()}));
+  if(S.step==='imitate')on('rec',e=>startRec(e.currentTarget,s=>{imit=s;imitR=revd(s);S.step='guess';render()}));
   if(S.step==='guess'){on('next',()=>{S.step='reveal';render()});on('redo',()=>{S.step='imitate';render()})}
-  const end=p=>{if(p)S.score[B]++;S.turn=B;S.phrase='';orig=imit=null;S.step='start';render()};
+  const end=p=>{if(p)S.score[B]++;S.turn=B;S.phrase='';orig=origR=imit=imitR=null;S.step='start';render()};
   on('yes',()=>end(1));on('no',()=>end(0));
 }
 ['n0','n1'].forEach(i=>$(i).addEventListener('change',()=>{if(S.step!=='start')render()}));
