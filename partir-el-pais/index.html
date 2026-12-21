@@ -405,7 +405,7 @@ window.claude?.hot?.snapshot?.(()=> G ? {g:{reg:G.reg,n:G.n,q:G.q,i:G.i,res:G.re
 /* ---------- carga ---------- */
 async function boot(saved){
   try{
-    const r = await fetch('datos.json');
+    const r = await fetch('upload-0d356129afed4f0e.json');
     const len = +r.headers.get('Content-Length') || 0, rd = r.body.getReader(); let got=0, parts=[];
     for(;;){ const {done,value} = await rd.read(); if (done) break; parts.push(value); got+=value.length;
       $('loading').textContent = `Cargando los países… ${(got/1048576).toFixed(1).replace('.',',')} MB`; }
